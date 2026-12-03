@@ -1,37 +1,47 @@
 pipeline {
-    agent any
+    agent {
+        kubernetes {
+            yaml '''
+apiVersion: v1
+kind: Pod
+spec:
+  containers:
+  - name: kaniko
+    image: gcr.io/kaniko-project/executor:debug
+    command: ["/busybox/cat"]
+    tty: true
+'''
+        }
+    }
 
     environment {
-        FE_IMAGE = 'phanhuukhoinguyen1205/repairshop-frontend'
-        FE_TAG   = "5.0.${BUILD_NUMBER}"
+        REGISTRY = '42.96.2.233:30002'
+        FE_IMAGE = "${REGISTRY}/repair_shop_management/repairshop-frontend"
+        VERSION  = "v5.0.${BUILD_NUMBER}"
     }
 
     stages {
-        stage('Check Docker') {
-            steps { bat 'docker version' }
-        }
-
-        stage('Build frontend') {
+        stage('Build & Push frontend') {
             steps {
-                dir('repair-shop-frontend') {
-                    bat 'docker build -t %FE_IMAGE%:%FE_TAG% .'
+                container('kaniko') {
+                    withCredentials([usernamePassword(credentialsId: 'harbor-cred',
+                                                      usernameVariable: 'REG_USER',
+                                                      passwordVariable: 'REG_PASS')]) {
+                        sh '''
+                            DATE=$(date +%d%m%Y)
+                            HASH=$(echo "$GIT_COMMIT" | cut -c1-7)
+                            TAG="${DATE}_${HASH}_${VERSION}"
+                            AUTH=$(printf "%s:%s" "$REG_USER" "$REG_PASS" | base64 | tr -d '\n')
+                            echo "{\\"auths\\":{\\"$REGISTRY\\":{\\"auth\\":\\"$AUTH\\"}}}" > /kaniko/.docker/config.json
+                            /kaniko/executor \
+                              --context "$WORKSPACE/repair-shop-frontend" \
+                              --dockerfile Dockerfile \
+                              --destination "$FE_IMAGE:$TAG" \
+                              --insecure --skip-tls-verify
+                        '''
+                    }
                 }
             }
         }
-
-        stage('Push frontend') {
-            steps {
-                withCredentials([usernamePassword(credentialsId: 'dockerhub-cred',
-                                                  usernameVariable: 'REG_USER',
-                                                  passwordVariable: 'REG_PASS')]) {
-                    bat 'echo %REG_PASS%| docker login -u %REG_USER% --password-stdin'
-                    bat 'docker push %FE_IMAGE%:%FE_TAG%'
-                }
-            }
-        }
-    }
-
-    post {
-        always { bat 'docker logout' }
     }
 }
