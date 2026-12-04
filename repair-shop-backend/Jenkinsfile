@@ -1,0 +1,337 @@
+@Library('repair-shop-ci@v1.0.1') _
+
+pipeline {
+    agent none
+
+    options {
+        skipDefaultCheckout(true)
+        disableConcurrentBuilds()
+
+        buildDiscarder(logRotator(
+            daysToKeepStr: '7',
+            numToKeepStr: '3'
+        ))
+
+        timeout(time: 60, unit: 'MINUTES')
+    }
+
+    parameters {
+        booleanParam(name: 'PUBLISH_TEST_IMAGE', defaultValue: false,
+            description: 'Enable only after Harbor test project and registry credentials are ready')
+    }
+
+    environment {
+        BACKEND_DIR = 'repair-shop-backend'
+        // Replace with the approved HTTPS registry before enabling publish.
+        HARBOR_REGISTRY = 'CHANGE-ME.invalid'
+        HARBOR_TEST_PROJECT = 'repair-shop-dev'
+    }
+
+    stages {
+
+        // ========================================
+        // GROUP 1: SOURCE SECURITY
+        // ========================================
+
+        stage('Source Security') {
+            agent {
+                kubernetes {
+                    cloud 'kubernetes'
+                    defaultContainer 'jnlp'
+
+                    yaml '''
+apiVersion: v1
+kind: Pod
+spec:
+  automountServiceAccountToken: false
+
+  securityContext:
+    runAsUser: 1000
+    runAsGroup: 1000
+    fsGroup: 1000
+
+  containers:
+    - name: gitleaks
+      image: ghcr.io/gitleaks/gitleaks:v8.24.2
+      imagePullPolicy: IfNotPresent
+      command: ["sleep"]
+      args: ["86400"]
+      resources:
+        requests:
+          cpu: "100m"
+          memory: "128Mi"
+        limits:
+          cpu: "500m"
+          memory: "512Mi"
+
+    - name: semgrep
+      image: semgrep/semgrep:latest
+      imagePullPolicy: IfNotPresent
+      command: ["sleep"]
+      args: ["86400"]
+      env:
+        - name: HOME
+          value: /tmp
+      resources:
+        requests:
+          cpu: "200m"
+          memory: "256Mi"
+        limits:
+          cpu: "1000m"
+          memory: "1024Mi"
+'''
+                }
+            }
+
+            stages {
+
+                stage('01. Checkout Source Code') {
+                    steps {
+                        backendCheckout()
+                    }
+                }
+
+                stage('02. Validate Backend') {
+                    steps {
+                        backendValidate()
+                    }
+                }
+
+                stage('03. Secret Scanning') {
+                    steps {
+                        backendSecretScan()
+                    }
+                }
+
+                stage('04. SAST') {
+                    steps {
+                        backendSast()
+                    }
+                }
+            }
+        }
+
+        // ========================================
+        // GROUP 2: MAVEN BUILD
+        // ========================================
+
+        stage('Backend Build') {
+            agent {
+                kubernetes {
+                    cloud 'kubernetes'
+                    defaultContainer 'jnlp'
+
+                    yaml '''
+apiVersion: v1
+kind: Pod
+spec:
+  automountServiceAccountToken: false
+
+  securityContext:
+    runAsUser: 1000
+    runAsGroup: 1000
+    fsGroup: 1000
+
+  containers:
+    - name: maven
+      image: maven:3.9.9-eclipse-temurin-17
+      imagePullPolicy: IfNotPresent
+      command: ["sleep"]
+      args: ["86400"]
+      env:
+        - name: HOME
+          value: /tmp
+        - name: MAVEN_CONFIG
+          value: /tmp/.m2
+        - name: MAVEN_OPTS
+          value: "-Xms128m -Xmx512m -Duser.home=/tmp"
+      resources:
+        requests:
+          cpu: "200m"
+          memory: "512Mi"
+        limits:
+          cpu: "1000m"
+          memory: "1024Mi"
+'''
+                }
+            }
+
+            stages {
+
+                stage('05. Build & Test') {
+                    steps {
+                        backendBuild()
+                    }
+                }
+
+                stage('06. Verify Test Results') {
+                    steps {
+                        backendVerifyTests()
+                    }
+                }
+
+                stage('07. Verify JAR Artifact') {
+                    steps {
+                        backendVerifyJar()
+                    }
+                }
+            }
+        }
+
+        // ========================================
+        // GROUP 3: SECURITY GATE AND ARTIFACT
+        // ========================================
+
+        stage('Artifact Security') {
+            agent {
+                kubernetes {
+                    cloud 'kubernetes'
+                    defaultContainer 'jnlp'
+
+                    yaml '''
+apiVersion: v1
+kind: Pod
+spec:
+  automountServiceAccountToken: false
+
+  securityContext:
+    runAsUser: 1000
+    runAsGroup: 1000
+    fsGroup: 1000
+
+  containers:
+    - name: trivy
+      image: ghcr.io/aquasecurity/trivy:0.76.2
+      imagePullPolicy: IfNotPresent
+      command: ["sleep"]
+      args: ["86400"]
+      env:
+        - name: HOME
+          value: /tmp
+      resources:
+        requests:
+          cpu: "200m"
+          memory: "256Mi"
+        limits:
+          cpu: "1000m"
+          memory: "1024Mi"
+'''
+                }
+            }
+
+            stages {
+
+                stage('08. SCA - Trivy') {
+                    steps {
+                        backendSca()
+                    }
+
+                    post {
+                        always {
+                            script { backendSca.archiveReport() }
+                        }
+                    }
+                }
+
+               
+                stage('09. Security Audit') {
+                    steps {
+                        backendSecurityAudit()
+                    }
+
+                    post {
+                        always {
+                            script { backendSecurityAudit.archiveReport() }
+                        }
+                    }
+                }
+
+
+                stage('10. Publish Artifact') {
+                    steps {
+                        backendPublishArtifact()
+                    }
+                }
+            }
+        }
+        // GROUP 4: IMAGE DELIVERY (internal testing only)
+        stage('11. Build & Push Image') {
+            when {
+                beforeAgent true
+                expression { params.PUBLISH_TEST_IMAGE }
+            }
+            agent {
+                kubernetes {
+                    cloud 'kubernetes'
+                    defaultContainer 'jnlp'
+                    yaml '''
+apiVersion: v1
+kind: Pod
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    fsGroup: 1000
+  containers:
+    - name: jnlp
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+    - name: kaniko
+      image: ghcr.io/osscontainertools/kaniko:debug
+      imagePullPolicy: IfNotPresent
+      command: ["/busybox/cat"]
+      tty: true
+      securityContext:
+        runAsUser: 0
+        privileged: false
+      resources:
+        requests:
+          cpu: "200m"
+          memory: "512Mi"
+        limits:
+          cpu: "1000m"
+          memory: "1536Mi"
+'''
+                }
+            }
+            steps {
+                backendBuildPush()
+            }
+            post {
+                always {
+                    script { backendBuildPush.archiveReport() }
+                }
+            }
+        }
+    }
+
+    post {
+        success {
+            echo '========================================'
+            echo 'BACKEND CI SUCCESS'
+            echo 'All configured security checks passed'
+            echo '========================================'
+        }
+
+        unstable {
+            echo '========================================'
+            echo 'BACKEND CI COMPLETED WITH WARNINGS'
+            echo 'Security vulnerabilities detected'
+            echo 'Artifacts and any published image are for internal testing only'
+            echo 'Review Trivy security reports'
+            echo '========================================'
+        }
+
+        failure {
+            echo '========================================'
+            echo 'BACKEND CI FAILED'
+            echo 'Review Console Output'
+            echo '========================================'
+        }
+
+        always {
+            echo 'Backend CI Pipeline finished'
+        }
+    }
+
+}
