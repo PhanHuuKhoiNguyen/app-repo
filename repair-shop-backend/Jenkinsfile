@@ -22,8 +22,7 @@ pipeline {
 
     environment {
         BACKEND_DIR = 'repair-shop-backend'
-        // Replace with the approved HTTPS registry before enabling publish.
-        HARBOR_REGISTRY = 'CHANGE-ME.invalid'
+        HARBOR_REGISTRY = '42.96.2.233:30002'
         HARBOR_TEST_PROJECT = 'repair-shop-dev'
     }
 
