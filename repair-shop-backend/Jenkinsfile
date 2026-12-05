@@ -1,4 +1,4 @@
-@Library('repair-shop-ci@v1.0.1') _
+@Library('repair-shop-ci@v1.0.2') _
 
 pipeline {
     agent none
