@@ -1,0 +1,374 @@
+@Library('repair-shop-ci@v1.1.0') _
+pipeline {
+    agent none
+
+    options {
+        skipDefaultCheckout(true)
+        disableConcurrentBuilds()
+
+        buildDiscarder(logRotator(
+            daysToKeepStr: '7',
+            numToKeepStr: '3'
+        ))
+
+        timeout(time: 60, unit: 'MINUTES')
+    }
+
+    parameters {
+        booleanParam(name: 'PUBLISH_TEST_IMAGE', defaultValue: false, description: 'Push internal test image only')
+        string(name: 'VITE_API_URL', defaultValue: '/api', description: 'Browser-facing API URL; verify ingress before deployment')
+        string(name: 'VITE_WS_URL', defaultValue: '/ws', description: 'Browser-facing SockJS URL; verify ingress before deployment')
+    }
+
+    environment {
+        FRONTEND_DIR = 'repair-shop-frontend'
+        HARBOR_REGISTRY = 'harbor.harbor.svc.cluster.local'
+        HARBOR_TEST_PROJECT = 'repair-shop-dev'
+    }
+
+    stages {
+
+        // ========================================
+        // GROUP 1: SOURCE SECURITY
+        // ========================================
+
+        stage('Source Security') {
+            agent {
+                kubernetes {
+                    cloud 'kubernetes'
+                    defaultContainer 'jnlp'
+
+                    yaml '''
+apiVersion: v1
+kind: Pod
+spec:
+  automountServiceAccountToken: false
+
+  securityContext:
+    runAsUser: 1000
+    runAsGroup: 1000
+    fsGroup: 1000
+
+  containers:
+    - name: gitleaks
+      image: ghcr.io/gitleaks/gitleaks:v8.24.2
+      imagePullPolicy: IfNotPresent
+      command: ["sleep"]
+      args: ["86400"]
+      resources:
+        requests:
+          cpu: "100m"
+          memory: "128Mi"
+        limits:
+          cpu: "500m"
+          memory: "512Mi"
+
+    - name: semgrep
+      image: semgrep/semgrep:latest
+      imagePullPolicy: IfNotPresent
+      command: ["sleep"]
+      args: ["86400"]
+      env:
+        - name: HOME
+          value: /tmp
+      resources:
+        requests:
+          cpu: "200m"
+          memory: "256Mi"
+        limits:
+          cpu: "1000m"
+          memory: "1024Mi"
+'''
+                }
+            }
+
+            stages {
+
+                // STAGE 01: CHECKOUT SOURCE CODE
+
+                stage('01. Checkout Source Code') {
+                    steps {
+                        frontendCheckout()
+                    }
+                }
+
+                // STAGE 02: VALIDATE FRONTEND
+
+                stage('02. Validate Frontend') {
+                    steps {
+                        frontendValidate()
+                    }
+                }
+
+                // STAGE 03: SECRET SCANNING
+
+                stage('03. Secret Scanning') {
+                    steps {
+                        frontendSecretScan()
+                    }
+                }
+
+                // STAGE 04: SAST
+
+                stage('04. SAST') {
+                    steps {
+                        frontendSast()
+                    }
+
+                    post {
+                        always {
+                            archiveArtifacts(
+                                artifacts: 'reports/semgrep.json',
+                                allowEmptyArchive: true
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // ========================================
+        // GROUP 2: FRONTEND BUILD
+        // ========================================
+
+        stage('Frontend Build') {
+            agent {
+                kubernetes {
+                    cloud 'kubernetes'
+                    defaultContainer 'jnlp'
+
+                    yaml '''
+apiVersion: v1
+kind: Pod
+spec:
+  automountServiceAccountToken: false
+
+  securityContext:
+    runAsUser: 1000
+    runAsGroup: 1000
+    fsGroup: 1000
+
+  containers:
+    - name: nodejs
+      image: node:22-bookworm-slim
+      imagePullPolicy: IfNotPresent
+      command: ["sleep"]
+      args: ["86400"]
+      env:
+        - name: HOME
+          value: /tmp
+        - name: NPM_CONFIG_CACHE
+          value: /tmp/npm-cache
+        - name: NODE_OPTIONS
+          value: "--max-old-space-size=768"
+        - name: CI
+          value: "true"
+      resources:
+        requests:
+          cpu: "200m"
+          memory: "512Mi"
+        limits:
+          cpu: "1000m"
+          memory: "1024Mi"
+'''
+                }
+            }
+
+            stages {
+
+                // STAGE 05: INSTALL DEPENDENCIES
+
+                stage('05. Install Dependencies') {
+                    steps {
+                        frontendInstall()
+                    }
+                }
+
+                // STAGE 06: CODE QUALITY CHECK
+                // FIXED: ONLY LINT PROJECT SOURCE CODE
+
+                stage('06. Code Quality Check') {
+                    steps {
+                        frontendQuality()
+                    }
+                }
+
+                // STAGE 07: BUILD FRONTEND
+
+                stage('07. Build Frontend') {
+                    steps {
+                        frontendBuild()
+                    }
+                }
+            }
+        }
+
+        // ========================================
+        // GROUP 3: SECURITY AUDIT AND ARTIFACT
+        // ========================================
+
+        stage('Artifact Security') {
+            agent {
+                kubernetes {
+                    cloud 'kubernetes'
+                    defaultContainer 'jnlp'
+
+                    yaml '''
+apiVersion: v1
+kind: Pod
+spec:
+  automountServiceAccountToken: false
+
+  securityContext:
+    runAsUser: 1000
+    runAsGroup: 1000
+    fsGroup: 1000
+
+  containers:
+    - name: trivy
+      image: ghcr.io/aquasecurity/trivy:0.76.2
+      imagePullPolicy: IfNotPresent
+      command: ["sleep"]
+      args: ["86400"]
+      env:
+        - name: HOME
+          value: /tmp
+      resources:
+        requests:
+          cpu: "200m"
+          memory: "256Mi"
+        limits:
+          cpu: "1000m"
+          memory: "1024Mi"
+'''
+                }
+            }
+
+            stages {
+
+                // STAGE 08: SOFTWARE COMPOSITION ANALYSIS
+
+                stage('08. SCA - Trivy') {
+                    steps {
+                        frontendSca()
+                    }
+
+                    post {
+                        always {
+                            archiveArtifacts(
+                                artifacts: 'reports/trivy-sca.json',
+                                allowEmptyArchive: true
+                            )
+                        }
+                    }
+                }
+
+                // STAGE 09: NON-BLOCKING SECURITY AUDIT
+
+                stage('09. Security Audit') {
+                    steps {
+                        frontendSecurityAudit()
+                    }
+
+                    post {
+                        always {
+                            archiveArtifacts(
+                                artifacts: 'reports/trivy-sca.txt',
+                                allowEmptyArchive: true
+                            )
+                        }
+                    }
+                }
+
+                // STAGE 10: PUBLISH FRONTEND ARTIFACT
+
+                stage('10. Publish Artifact') {
+                    steps {
+                        frontendPublish()
+                    }
+                }
+            }
+        }
+        stage('11. Build & Push Image') {
+            when {
+                beforeAgent true
+                expression { params.PUBLISH_TEST_IMAGE }
+            }
+            agent {
+                kubernetes {
+                    cloud 'kubernetes'
+                    defaultContainer 'jnlp'
+                    yaml '''
+apiVersion: v1
+kind: Pod
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    fsGroup: 1000
+  containers:
+  - name: jnlp
+    securityContext:
+      runAsUser: 1000
+      runAsGroup: 1000
+  - name: kaniko
+    image: ghcr.io/osscontainertools/kaniko:debug
+    imagePullPolicy: IfNotPresent
+    command: ["/busybox/cat"]
+    tty: true
+    securityContext:
+      runAsUser: 0
+      privileged: false
+    resources:
+      requests:
+        cpu: "200m"
+        memory: "512Mi"
+      limits:
+        cpu: "1000m"
+        memory: "1536Mi"
+'''
+                }
+            }
+            steps {
+                frontendBuildPush()
+            }
+            post {
+                always {
+                    archiveArtifacts artifacts: 'image-metadata/*.txt', fingerprint: true, allowEmptyArchive: true
+                }
+            }
+        }
+    }
+
+    // ========================================
+    // PIPELINE RESULT
+    // ========================================
+
+    post {
+        success {
+            echo '========================================'
+            echo 'FRONTEND CI SUCCESS'
+            echo 'Configured checks passed'
+            echo 'Frontend artifact is available'
+            echo '========================================'
+        }
+
+        unstable {
+            echo '========================================'
+            echo 'FRONTEND CI COMPLETED WITH WARNINGS'
+            echo 'Review SAST, lint and security reports'
+            echo 'Artifact is for internal testing only'
+            echo '========================================'
+        }
+
+        failure {
+            echo '========================================'
+            echo 'FRONTEND CI FAILED'
+            echo 'Review Console Output'
+            echo '========================================'
+        }
+
+        always {
+            echo 'Frontend CI Pipeline finished'
+        }
+    }
+}
