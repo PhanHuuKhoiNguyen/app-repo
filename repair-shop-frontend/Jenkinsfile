@@ -1,4 +1,4 @@
-@Library('repair-shop-ci@v1.1.0') _
+@Library('repair-shop-ci@v1.1.1') _
 pipeline {
     agent none
 
@@ -22,7 +22,7 @@ pipeline {
 
     environment {
         FRONTEND_DIR = 'repair-shop-frontend'
-        HARBOR_REGISTRY = 'harbor.harbor.svc.cluster.local'
+        HARBOR_REGISTRY = 'habor.thangnguyen.id.vn'
         HARBOR_TEST_PROJECT = 'repair-shop-dev'
     }
 
