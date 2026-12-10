@@ -142,7 +142,7 @@ export default function RoleLoginPage() {
             >
               <Input.Password
                 prefix={<LockOutlined style={{ color: '#94a3b8' }} />}
-                placeholder="Nhập mật khẩu"
+                placeholder="Nhập mật khẩu.."
                 size="large"
                 style={{ height: 46 }}
               />
