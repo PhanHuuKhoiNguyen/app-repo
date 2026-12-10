@@ -16,7 +16,7 @@ pipeline {
     }
 
     parameters {
-        booleanParam(name: 'PUBLISH_TEST_IMAGE', defaultValue: false,
+        booleanParam(name: 'PUBLISH_TEST_IMAGE', defaultValue: true,
             description: 'Enable only after Harbor test project and registry credentials are ready')
     }
 

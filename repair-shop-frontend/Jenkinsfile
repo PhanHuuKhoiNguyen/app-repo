@@ -15,10 +15,15 @@ pipeline {
     }
 
     parameters {
-        booleanParam(name: 'PUBLISH_TEST_IMAGE', defaultValue: false, description: 'Push internal test image only')
-        string(name: 'VITE_API_URL', defaultValue: '/api', description: 'Browser-facing API URL; verify ingress before deployment')
-        string(name: 'VITE_WS_URL', defaultValue: '/ws', description: 'Browser-facing SockJS URL; verify ingress before deployment')
-    }
+    booleanParam(name: 'PUBLISH_TEST_IMAGE', defaultValue: true,
+        description: 'Automatically publish internal test image to Harbor')
+
+    string(name: 'VITE_API_URL', defaultValue: '/api',
+        description: 'Browser-facing API URL; verify ingress before deployment')
+
+    string(name: 'VITE_WS_URL', defaultValue: '/ws',
+        description: 'Browser-facing SockJS URL; verify ingress before deployment')
+}
 
     environment {
         FRONTEND_DIR = 'repair-shop-frontend'
