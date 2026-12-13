@@ -21,5 +21,10 @@ public class Quote {
     @Column(name = "responded_at") private LocalDateTime respondedAt;
     @Column(name = "customer_note", columnDefinition = "TEXT") private String customerNote;
     @OneToMany(mappedBy = "quote", cascade = CascadeType.ALL, orphanRemoval = true) private List<QuoteItem> items;
-    @PrePersist void onCreate() { createdAt = LocalDateTime.now(); if(status==null) status=QuoteStatus.PENDING; }
+    @PrePersist
+    void onCreate() {
+        createdAt = LocalDateTime.now();
+        if (status == null) status = QuoteStatus.PENDING;
+        if (totalAmount == null) totalAmount = BigDecimal.ZERO;
+    }
 }
