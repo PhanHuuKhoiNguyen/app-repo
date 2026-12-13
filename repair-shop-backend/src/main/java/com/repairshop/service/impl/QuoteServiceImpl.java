@@ -51,6 +51,7 @@ public class QuoteServiceImpl implements QuoteService {
         quote.setTicket(ticket);
         quote.setCreatedBy(staff);
         quote.setStatus(QuoteStatus.PENDING);
+        quote.setTotalAmount(BigDecimal.ZERO);
         quote = quoteRepository.save(quote);
 
         BigDecimal totalAmount = BigDecimal.ZERO;
