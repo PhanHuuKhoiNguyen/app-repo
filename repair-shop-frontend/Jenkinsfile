@@ -27,7 +27,7 @@ pipeline {
 
     environment {
         FRONTEND_DIR = 'repair-shop-frontend'
-        HARBOR_REGISTRY = 'habor.thangnguyen.id.vn'
+        HARBOR_REGISTRY = 'harbor.phanhuukhoinguyen.id.vn'
         HARBOR_TEST_PROJECT = 'repair-shop-dev'
     }
 
