@@ -35,7 +35,7 @@ export default function LoginPage() {
       </div>
       <div style={{ flex: 1, display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
         <Card style={{ width: 400 }} className="glass-card">
-          <h2 style={{ textAlign: 'center', marginBottom: 24 }}>Đăng Nhập</h2>
+          <h2 style={{ textAlign: 'center', marginBottom: 24 }}>Đăng Nhập1123</h2>
           <Form form={form} name="login" onFinish={onFinish} layout="vertical">
             <Form.Item name="email" rules={[{ required: true, message: 'Vui lòng nhập email!' }, { type: 'email', message: 'Email không hợp lệ!' }]}>
               <Input prefix={<MailOutlined />} placeholder="Email" size="large" />
