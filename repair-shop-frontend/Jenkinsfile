@@ -26,9 +26,11 @@ pipeline {
 }
 
     environment {
-        FRONTEND_DIR = 'repair-shop-frontend'
+         FRONTEND_DIR = 'repair-shop-frontend'
         HARBOR_REGISTRY = 'harbor.phanhuukhoinguyen.id.vn'
         HARBOR_TEST_PROJECT = 'repair-shop-dev'
+        VITE_API_URL = "${params.VITE_API_URL ?: '/api'}"
+        VITE_WS_URL = "${params.VITE_WS_URL ?: '/ws'}"
     }
 
     stages {
